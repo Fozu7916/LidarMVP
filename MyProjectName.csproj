@@ -15,10 +15,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Update="viewer.html">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="web\**\*">
+    <None Update="LidarProgram\viewer.html">
+      <Link>viewer.html</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Update="THIRD-PARTY-NOTICES.txt">
@@ -31,6 +29,15 @@
     <PackageReference Include="MathNet.Numerics" Version="5.0.0" />
   </ItemGroup>
 
+  <Target Name="CopyViewerWebAssets" AfterTargets="Build">
+    <ItemGroup>
+      <WebFiles Include="$(ProjectDir)LidarProgram\web\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WebFiles)"
+          DestinationFiles="@(WebFiles->'$(OutDir)web\%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
   <!-- Автоматическая сборка релиза и архивация средствами MSBuild -->
   <Target Name="PublishAndZip" AfterTargets="Publish">
     <PropertyGroup>
@@ -38,10 +45,10 @@
     </PropertyGroup>
 
     <!-- Копируем viewer.html и лицензии в папку публикации, чтобы они попали в архив -->
-    <Copy SourceFiles="$(ProjectDir)viewer.html" DestinationFolder="$(PublishDir)" Condition="Exists('$(ProjectDir)viewer.html')" />
+    <Copy SourceFiles="$(ProjectDir)LidarProgram\viewer.html" DestinationFolder="$(PublishDir)" Condition="Exists('$(ProjectDir)LidarProgram\viewer.html')" />
     <Copy SourceFiles="$(ProjectDir)THIRD-PARTY-NOTICES.txt" DestinationFolder="$(PublishDir)" Condition="Exists('$(ProjectDir)THIRD-PARTY-NOTICES.txt')" />
     <ItemGroup>
-      <ViewerAssets Include="$(ProjectDir)web\**\*" />
+      <ViewerAssets Include="$(ProjectDir)LidarProgram\web\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(ViewerAssets)" DestinationFiles="@(ViewerAssets->'$(PublishDir)web\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
 
@@ -52,4 +59,5 @@
     <Message Text="Упаковка релизной папки в архив: $(ZipFileName)" Importance="high" />
     <ZipDirectory SourceDirectory="$(PublishDir)" DestinationFile="$(ZipFileName)" Overwrite="true" />
   </Target>
+
 </Project>
