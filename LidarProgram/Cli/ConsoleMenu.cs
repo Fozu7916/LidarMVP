@@ -61,7 +61,7 @@ namespace DroneLiDAR
                 Console.WriteLine(" 3. Выбрать тип объекта");
                 Console.WriteLine(" 4. Сгенерировать эпохи (эмуляция полётов БПЛА с LiDAR)");
                 Console.WriteLine(" 5. [РАСЧЁТ] Полный цикл: классификация + объёмы + отчёт");
-                Console.WriteLine(" 6. Локальный 3D-визуализатор (http://127.0.0.1:8080)");
+                Console.WriteLine(" 6. Локальный 3D-визуализатор (http://127.0.0.1:8080–8085)");
                 Console.WriteLine(" 7. Открыть маркшейдерский протокол (HTML / PDF)");
                 Console.WriteLine(" 8. Сбросить геодезический базис проекта");
                 Console.WriteLine(" 9. Выход");

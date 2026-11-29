@@ -147,13 +147,4 @@ namespace DroneLiDAR
             }
         }
     }
-
-    public static partial class LidarPipeline
-    {
-        public static void ExportToBinary(List<Point3D> points, string outputPath) =>
-            ViewerExporter.ExportToBinary(points, outputPath);
-
-        public static OctreeMetadata BuildAndExportOctreeLOD(List<Point3D> points, string outputDir, string epochPrefix, int maxPointsPerNode = 60000) =>
-            ViewerExporter.BuildAndExportOctreeLOD(points, outputDir, epochPrefix, maxPointsPerNode);
-    }
 }

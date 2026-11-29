@@ -19,34 +19,16 @@ namespace DroneLiDAR
                 return;
             }
 
-            int port = 8080;
-            HttpListener? listener = null;
-            string url = "";
-
-            for (; port <= 8085; port++)
+            const int startPort = 8080;
+            const int maxPort = 8085;
+            if (!TryStartListener(startPort, maxPort, out HttpListener? listener, out string url))
             {
-                url = $"http://127.0.0.1:{port}/";
-                listener = new HttpListener();
-                listener.Prefixes.Add(url);
-                try
-                {
-                    listener.Start();
-                    break;
-                }
-                catch
-                {
-                    listener.Close();
-                    listener = null;
-                }
-            }
-
-            if (listener == null)
-            {
-                Console.WriteLine("[ОШИБКА] Не удалось занять порт 8080–8085. Закройте другой визуализатор.");
+                Console.WriteLine($"[ОШИБКА] Не удалось занять порт {startPort}–{maxPort}. Закройте другой визуализатор.");
                 Thread.Sleep(1400);
                 return;
             }
 
+            using var cts = new CancellationTokenSource();
             try
             {
                 try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
@@ -55,66 +37,10 @@ namespace DroneLiDAR
                 Console.WriteLine($"[ДАННЫЕ] {workspace.ActiveResultsDirectory}");
                 Console.WriteLine("Нажмите клавишу для остановки сервера...");
 
-                bool isRunning = true;
-                var activeListener = listener;
-                ThreadPool.QueueUserWorkItem(_ =>
-                {
-                    while (isRunning && activeListener.IsListening)
-                    {
-                        HttpListenerContext? ctx = null;
-                        try
-                        {
-                            ctx = activeListener.GetContext();
-                            string localPath = ctx.Request.Url?.LocalPath.TrimStart('/') ?? string.Empty;
-                            if (string.IsNullOrEmpty(localPath)) localPath = "viewer.html";
-
-                            string? fullPath = ResolveStaticFile(workspace, localPath);
-                            ctx.Response.AddHeader("X-Content-Type-Options", "nosniff");
-                            ctx.Response.AddHeader("Referrer-Policy", "no-referrer");
-                            ctx.Response.AddHeader(
-                                "Content-Security-Policy",
-                                "default-src 'self'; script-src 'self' 'nonce-dronelidar-viewer'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:");
-
-                            if (fullPath != null)
-                            {
-                                var fileInfo = new FileInfo(fullPath);
-                                ctx.Response.ContentType = ContentTypeFor(fullPath);
-                                ctx.Response.ContentLength64 = fileInfo.Length;
-                                using var input = new FileStream(
-                                    fullPath,
-                                    FileMode.Open,
-                                    FileAccess.Read,
-                                    FileShare.Read,
-                                    1024 * 1024,
-                                    FileOptions.SequentialScan);
-                                input.CopyTo(ctx.Response.OutputStream, 1024 * 1024);
-                            }
-                            else
-                            {
-                                ctx.Response.StatusCode = 404;
-                            }
-                        }
-                        catch (HttpListenerException) when (!isRunning || !activeListener.IsListening) { }
-                        catch
-                        {
-                            if (ctx != null)
-                            {
-                                try { ctx.Response.StatusCode = 500; } catch { }
-                            }
-                        }
-                        finally
-                        {
-                            if (ctx != null)
-                            {
-                                try { ctx.Response.OutputStream.Close(); } catch { }
-                            }
-                        }
-                    }
-                });
+                var activeListener = listener!;
+                ThreadPool.QueueUserWorkItem(_ => ServeLoop(activeListener, workspace, cts.Token));
 
                 Console.ReadKey();
-                isRunning = false;
-                listener.Stop();
             }
             catch (Exception ex)
             {
@@ -122,7 +48,95 @@ namespace DroneLiDAR
             }
             finally
             {
-                listener.Close();
+                cts.Cancel();
+                try { listener!.Stop(); } catch { }
+                try { listener!.Close(); } catch { }
+            }
+        }
+
+        private static bool TryStartListener(int startPort, int maxPort, out HttpListener? listener, out string url)
+        {
+            for (int port = startPort; port <= maxPort; port++)
+            {
+                string candidateUrl = $"http://127.0.0.1:{port}/";
+                var candidate = new HttpListener();
+                candidate.Prefixes.Add(candidateUrl);
+                try
+                {
+                    candidate.Start();
+                    listener = candidate;
+                    url = candidateUrl;
+                    return true;
+                }
+                catch
+                {
+                    candidate.Close();
+                }
+            }
+
+            listener = null;
+            url = string.Empty;
+            return false;
+        }
+
+        private static void ServeLoop(HttpListener listener, ProjectWorkspace workspace, CancellationToken token)
+        {
+            while (!token.IsCancellationRequested && listener.IsListening)
+            {
+                HttpListenerContext? ctx = null;
+                try
+                {
+                    ctx = listener.GetContext();
+                    HandleRequest(ctx, workspace);
+                }
+                catch (HttpListenerException) when (token.IsCancellationRequested || !listener.IsListening) { }
+                catch (ObjectDisposedException) when (token.IsCancellationRequested || !listener.IsListening) { }
+                catch
+                {
+                    if (ctx != null)
+                    {
+                        try { ctx.Response.StatusCode = 500; } catch { }
+                    }
+                }
+                finally
+                {
+                    if (ctx != null)
+                    {
+                        try { ctx.Response.OutputStream.Close(); } catch { }
+                    }
+                }
+            }
+        }
+
+        private static void HandleRequest(HttpListenerContext ctx, ProjectWorkspace workspace)
+        {
+            string localPath = ctx.Request.Url?.LocalPath.TrimStart('/') ?? string.Empty;
+            if (string.IsNullOrEmpty(localPath)) localPath = "viewer.html";
+
+            string? fullPath = ResolveStaticFile(workspace, localPath);
+            ctx.Response.AddHeader("X-Content-Type-Options", "nosniff");
+            ctx.Response.AddHeader("Referrer-Policy", "no-referrer");
+            ctx.Response.AddHeader(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'nonce-dronelidar-viewer'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:");
+
+            if (fullPath != null)
+            {
+                var fileInfo = new FileInfo(fullPath);
+                ctx.Response.ContentType = ContentTypeFor(fullPath);
+                ctx.Response.ContentLength64 = fileInfo.Length;
+                using var input = new FileStream(
+                    fullPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read,
+                    1024 * 1024,
+                    FileOptions.SequentialScan);
+                input.CopyTo(ctx.Response.OutputStream, 1024 * 1024);
+            }
+            else
+            {
+                ctx.Response.StatusCode = 404;
             }
         }
 

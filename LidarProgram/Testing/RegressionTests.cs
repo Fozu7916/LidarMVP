@@ -38,7 +38,6 @@ namespace DroneLiDAR
                     Directory.CreateDirectory(dir);
                     workspace.SetProjectDirectory(dir);
                     workspace.SelectedScene = scene;
-                    LidarPipeline.CurrentProject = new ProjectConfig();
 
                     Console.WriteLine($"\n=== СЦЕНА: {ProjectWorkspace.SceneLabel(scene)} ===");
                     SyntheticScenes.GenerateEpochs(workspace, scene, 3);
@@ -46,11 +45,12 @@ namespace DroneLiDAR
                     if (files.Count != 4)
                         throw new InvalidOperationException($"{scene}: ожидалось 4 LAS, получено {files.Count}");
 
-                    var reload = LidarPipeline.LoadScanAuto(files[0], dir);
+                    var reloadResult = PointCloudLoader.Load(files[0], dir, new ProjectConfig());
+                    var reload = reloadResult.Points;
                     if (reload.Count < 10000)
                         throw new InvalidOperationException($"{scene}: LAS roundtrip содержит только {reload.Count} точек");
-                    if (!LidarPipeline.LastMetadata.IsSynthetic
-                        || string.IsNullOrWhiteSpace(LidarPipeline.LastMetadata.CoordinateSystemWkt))
+                    if (!reloadResult.Metadata.IsSynthetic
+                        || string.IsNullOrWhiteSpace(reloadResult.Metadata.CoordinateSystemWkt))
                     {
                         throw new InvalidOperationException($"{scene}: synthetic/CRS metadata LAS не прочитаны.");
                     }
@@ -294,19 +294,20 @@ namespace DroneLiDAR
 
                 string lasPath = Path.Combine(stressDirectory, "stress.las");
                 SyntheticScenes.WriteLas14File(lasPath, baseline);
-                LidarPipeline.CurrentProject = new ProjectConfig();
-                List<Point3D> sampledLas = LidarPipeline.FastLoadLasFile(
+                List<Point3D> sampledLas = PointCloudLoader.LoadLas(
                     lasPath,
                     stressDirectory,
-                    Math.Min(1_000_000, pointCount));
+                    new ProjectConfig(),
+                    persistProjectChanges: false,
+                    maxPoints: Math.Min(1_000_000, pointCount)).Points;
                 if (sampledLas.Count == 0 || sampledLas.Count > Math.Min(1_000_000, pointCount))
                     throw new InvalidOperationException("Потоковое чтение LAS нарушило лимит выборки.");
                 sampledLas = null!;
 
                 baseline = MathApparatus.ClassifyGroundAndObjects(baseline);
                 current = MathApparatus.ClassifyGroundAndObjects(current);
-                var baselineSets = LidarPipeline.VoxelizeForPipeline(baseline, 0.08f);
-                var currentSets = LidarPipeline.VoxelizeForPipeline(current, 0.08f);
+                var baselineSets = VoxelProcessor.BuildCloudViews(baseline, 0.08f);
+                var currentSets = VoxelProcessor.BuildCloudViews(current, 0.08f);
                 var aoi = BoundaryPolygon.CreateCircle(excavationRadius + 1.0f, 64);
                 VolumeBalance result = MathApparatus.CalculateVolumeBalance(
                     baselineSets.Analysis,
@@ -425,9 +426,9 @@ namespace DroneLiDAR
                     (byte)random.Next(40, 220),
                     Point3D.ClassGround));
             }
-            var forward = LidarPipeline.VoxelFilter(voxelInput, 0.25f);
+            var forward = VoxelProcessor.VoxelFilter(voxelInput, 0.25f);
             voxelInput.Reverse();
-            var reverse = LidarPipeline.VoxelFilter(voxelInput, 0.25f);
+            var reverse = VoxelProcessor.VoxelFilter(voxelInput, 0.25f);
             if (forward.Count != reverse.Count
                 || Vector3.Distance(SumCoordinates(forward), SumCoordinates(reverse)) > 0.001f)
             {
@@ -439,7 +440,7 @@ namespace DroneLiDAR
                 new Point3D(1.001f, 2.001f, 0.001f, 120, 110, 90, Point3D.ClassGround),
                 new Point3D(1.002f, 2.002f, 0.002f, 240, 170, 10, Point3D.ClassMachinery)
             };
-            var separated = LidarPipeline.VoxelizeForPipeline(mixedVoxel, 0.08f);
+            var separated = VoxelProcessor.BuildCloudViews(mixedVoxel, 0.08f);
             if (separated.Raw.Count != 1
                 || separated.Raw[0].Classification != Point3D.ClassMachinery
                 || separated.Clean.Count != 1
@@ -513,8 +514,12 @@ namespace DroneLiDAR
                     fixture.Format,
                     fixture.RecordLength,
                     fixture.RgbOffset);
-                LidarPipeline.CurrentProject = new ProjectConfig();
-                List<Point3D> loaded = LidarPipeline.FastLoadLasFile(path, dir, 100);
+                List<Point3D> loaded = PointCloudLoader.LoadLas(
+                    path,
+                    dir,
+                    new ProjectConfig(),
+                    persistProjectChanges: false,
+                    maxPoints: 100).Points;
                 byte expectedR = fixture.RgbOffset >= 0 ? (byte)0xAB : (byte)(1000 >> 8);
                 byte expectedG = fixture.RgbOffset >= 0 ? (byte)0x6C : expectedR;
                 byte expectedB = fixture.RgbOffset >= 0 ? (byte)0x2D : expectedR;
@@ -555,15 +560,20 @@ namespace DroneLiDAR
                     destination.Write(record);
             }
 
-            LidarPipeline.CurrentProject = new ProjectConfig();
-            List<Point3D> loaded = LidarPipeline.FastLoadLazFile(lazPath, dir, 100);
+            ScanLoadResult lazResult = PointCloudLoader.LoadLaz(
+                lazPath,
+                dir,
+                new ProjectConfig(),
+                persistProjectChanges: false,
+                maxPoints: 100);
+            List<Point3D> loaded = lazResult.Points;
             if (loaded.Count != 1
                 || loaded[0].Classification != Point3D.ClassGround
                 || loaded[0].R != 0xAB
                 || loaded[0].G != 0x6C
                 || loaded[0].B != 0x2D
-                || LidarPipeline.LastMetadata.SourceFormat != "LAZ"
-                || !LidarPipeline.LastMetadata.IsCompressed)
+                || lazResult.Metadata.SourceFormat != "LAZ"
+                || !lazResult.Metadata.IsCompressed)
             {
                 throw new InvalidOperationException("LAZ roundtrip: координаты, классы или RGB прочитаны неверно.");
             }

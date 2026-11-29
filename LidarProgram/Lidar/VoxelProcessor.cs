@@ -4,6 +4,13 @@ using System.Threading.Tasks;
 
 namespace DroneLiDAR
 {
+    public sealed record CloudViews(
+        List<Point3D> Raw,
+        List<Point3D> Clean,
+        List<Point3D> Analysis,
+        int MachineryRemoved,
+        int VegetationRemoved);
+
     public static class VoxelProcessor
     {
         private readonly struct VoxelKey : IComparable<VoxelKey>
@@ -68,6 +75,112 @@ namespace DroneLiDAR
             }
         }
 
+        public static List<Point3D> VoxelFilter(List<Point3D> points, float leafSize)
+        {
+            if (leafSize <= 0.0f || points.Count == 0) return points;
+
+            VoxelKey[] items = BuildSortedVoxelKeys(points, leafSize);
+            int count = items.Length;
+            var result = new List<Point3D>(count / 2);
+
+            int start = 0;
+            while (start < count)
+            {
+                int end = FindVoxelGroupEnd(items, start);
+                var accumulator = new VoxelAccumulator();
+                for (int i = start; i < end; i++)
+                {
+                    accumulator.Add(points[items[i].Index]);
+                }
+                result.Add(accumulator.ToPoint());
+                start = end;
+            }
+
+            return result;
+        }
+
+        public static CloudViews BuildCloudViews(List<Point3D> points, float? leafSize)
+        {
+            if (leafSize.HasValue && leafSize.Value <= 0.0f)
+                throw new ArgumentOutOfRangeException(nameof(leafSize));
+            if (points == null || points.Count == 0)
+                return new CloudViews(new List<Point3D>(), new List<Point3D>(), new List<Point3D>(), 0, 0);
+
+            if (!leafSize.HasValue)
+            {
+                var rawPassthrough = new List<Point3D>(points.Count);
+                var cleanPassthrough = new List<Point3D>(points.Count);
+                int machineryPassthrough = 0;
+                int vegetationPassthrough = 0;
+
+                for (int i = 0; i < points.Count; i++)
+                {
+                    Point3D point = points[i];
+                    rawPassthrough.Add(point);
+                    if (point.Classification == Point3D.ClassMachinery)
+                        machineryPassthrough++;
+                    else if (Point3D.IsVegetationClass(point.Classification))
+                        vegetationPassthrough++;
+
+                    if (!Point3D.IsRemovedFromCleanView(point.Classification))
+                        cleanPassthrough.Add(point);
+                }
+
+                return new CloudViews(
+                    rawPassthrough,
+                    cleanPassthrough,
+                    new List<Point3D>(),
+                    machineryPassthrough,
+                    vegetationPassthrough);
+            }
+
+            VoxelKey[] items = BuildSortedVoxelKeys(points, leafSize.Value);
+            int count = items.Length;
+            int voxelCount = CountDistinctVoxels(items);
+
+            var raw = new List<Point3D>(voxelCount);
+            var clean = new List<Point3D>(voxelCount);
+            var analysis = new List<Point3D>(voxelCount);
+            int machinery = 0;
+            int vegetation = 0;
+
+            int start = 0;
+            while (start < count)
+            {
+                int end = FindVoxelGroupEnd(items, start);
+                var rawAccumulator = new VoxelAccumulator();
+                var cleanAccumulator = new VoxelAccumulator();
+                var analysisAccumulator = new VoxelAccumulator();
+
+                for (int i = start; i < end; i++)
+                {
+                    Point3D point = points[items[i].Index];
+                    rawAccumulator.Add(point);
+
+                    if (point.Classification == Point3D.ClassMachinery)
+                    {
+                        machinery++;
+                    }
+                    else if (Point3D.IsVegetationClass(point.Classification))
+                    {
+                        vegetation++;
+                    }
+
+                    if (!Point3D.IsRemovedFromCleanView(point.Classification))
+                        cleanAccumulator.Add(point);
+                    if (!Point3D.IsExcludedFromDem(point.Classification))
+                        analysisAccumulator.Add(point);
+                }
+
+                raw.Add(rawAccumulator.ToPoint());
+                if (cleanAccumulator.Count > 0) clean.Add(cleanAccumulator.ToPoint());
+                if (analysisAccumulator.Count > 0) analysis.Add(analysisAccumulator.ToPoint());
+                start = end;
+            }
+
+            return new CloudViews(raw, clean, analysis, machinery, vegetation);
+        }
+
         private static VoxelKey[] BuildSortedVoxelKeys(List<Point3D> points, float leafSize)
         {
             double invLeaf = 1.0 / leafSize;
@@ -116,107 +229,5 @@ namespace DroneLiDAR
             }
             return voxelCount;
         }
-
-        private static bool IsVegetationClass(byte classification) =>
-            classification == Point3D.ClassLowVeg
-            || classification == Point3D.ClassMediumVeg
-            || classification == Point3D.ClassHighVeg;
-
-        public static List<Point3D> VoxelFilter(List<Point3D> points, float leafSize)
-        {
-            if (leafSize <= 0.0f || points.Count == 0) return points;
-
-            VoxelKey[] items = BuildSortedVoxelKeys(points, leafSize);
-            int count = items.Length;
-            var result = new List<Point3D>(count / 2);
-
-            int start = 0;
-            while (start < count)
-            {
-                int end = FindVoxelGroupEnd(items, start);
-                var accumulator = new VoxelAccumulator();
-                for (int i = start; i < end; i++)
-                {
-                    accumulator.Add(points[items[i].Index]);
-                }
-                result.Add(accumulator.ToPoint());
-                start = end;
-            }
-
-            return result;
-        }
-
-        public static (
-            List<Point3D> Raw,
-            List<Point3D> Clean,
-            List<Point3D> Analysis,
-            int MachineryRemoved,
-            int VegetationRemoved) VoxelizeForPipeline(List<Point3D> points, float leafSize)
-        {
-            if (leafSize <= 0.0f)
-                throw new ArgumentOutOfRangeException(nameof(leafSize));
-            if (points.Count == 0)
-                return (new List<Point3D>(), new List<Point3D>(), new List<Point3D>(), 0, 0);
-
-            VoxelKey[] items = BuildSortedVoxelKeys(points, leafSize);
-            int count = items.Length;
-            int voxelCount = CountDistinctVoxels(items);
-
-            var raw = new List<Point3D>(voxelCount);
-            var clean = new List<Point3D>(voxelCount);
-            var analysis = new List<Point3D>(voxelCount);
-            int machinery = 0;
-            int vegetation = 0;
-
-            int start = 0;
-            while (start < count)
-            {
-                int end = FindVoxelGroupEnd(items, start);
-                var rawAccumulator = new VoxelAccumulator();
-                var cleanAccumulator = new VoxelAccumulator();
-                var analysisAccumulator = new VoxelAccumulator();
-
-                for (int i = start; i < end; i++)
-                {
-                    Point3D point = points[items[i].Index];
-                    rawAccumulator.Add(point);
-
-                    if (point.Classification == Point3D.ClassMachinery)
-                    {
-                        machinery++;
-                    }
-                    else if (IsVegetationClass(point.Classification))
-                    {
-                        vegetation++;
-                    }
-
-                    if (!Point3D.IsRemovedFromCleanView(point.Classification))
-                        cleanAccumulator.Add(point);
-                    if (!Point3D.IsExcludedFromDem(point.Classification))
-                        analysisAccumulator.Add(point);
-                }
-
-                raw.Add(rawAccumulator.ToPoint());
-                if (cleanAccumulator.Count > 0) clean.Add(cleanAccumulator.ToPoint());
-                if (analysisAccumulator.Count > 0) analysis.Add(analysisAccumulator.ToPoint());
-                start = end;
-            }
-
-            return (raw, clean, analysis, machinery, vegetation);
-        }
-    }
-
-    public static partial class LidarPipeline
-    {
-        public static List<Point3D> VoxelFilter(List<Point3D> points, float leafSize) =>
-            VoxelProcessor.VoxelFilter(points, leafSize);
-
-        public static (
-            List<Point3D> Raw,
-            List<Point3D> Clean,
-            List<Point3D> Analysis,
-            int MachineryRemoved,
-            int VegetationRemoved) VoxelizeForPipeline(List<Point3D> points, float leafSize) =>
-            VoxelProcessor.VoxelizeForPipeline(points, leafSize);
     }
 }

@@ -6,6 +6,36 @@ using MathNet.Numerics.LinearAlgebra.Single;
 
 namespace DroneLiDAR
 {
+    public sealed record ClassificationOptions(
+        float GridCellSize = 0.5f,
+        float HeightThreshold = 0.25f,
+        float ElevatedThicknessThreshold = 0.70f,
+        float MachineryMinArea = 2.5f,
+        float MachineryMaxArea = 55.0f,
+        float MachineryMaxDimension = 18.0f,
+        float MachineryMinHeight = 1.2f,
+        float MachineryMaxHeight = 6.5f,
+        float MachineryMinColorRatio = 0.05f,
+        float MachineryMinAboveLocalMinimum = 0.45f)
+    {
+        public static ClassificationOptions Default { get; } = new ClassificationOptions();
+    }
+
+    public sealed record IcpOptions(
+        int MaxIterations = 8,
+        float MaxAllowedShift = 0.35f,
+        int MinStablePoints = 300,
+        int MaxSubsamplePoints = 25_000,
+        int MinInliers = 30,
+        float MinOverlap = 0.15f,
+        float MaxSearchDistSq = 4.0f,
+        float MaxResidualMetres = 0.25f,
+        float MaxRotationDegrees = 3.0f,
+        float ConvergenceEpsilonMetres = 0.0001f)
+    {
+        public static IcpOptions Default { get; } = new IcpOptions();
+    }
+
     public readonly struct VolumeBalance
     {
         public readonly double CutVolume;         // Геометрическая выемка в целике (м3)
@@ -45,15 +75,7 @@ namespace DroneLiDAR
     {
         private const double MaxClassificationCells = 8_000_000.0;
         private const double MaxClassificationSide = 100_000.0;
-        private const float ElevatedThicknessThreshold = 0.70f;
         private const float ValidElevationSentinel = float.MaxValue - 100f;
-        private const float MachineryMinArea = 2.5f;
-        private const float MachineryMaxArea = 55.0f;
-        private const float MachineryMaxDimension = 18.0f;
-        private const float MachineryMinHeight = 1.2f;
-        private const float MachineryMaxHeight = 6.5f;
-        private const float MachineryMinColorRatio = 0.05f;
-        private const float MachineryMinAboveLocalMinimum = 0.45f;
 
         private const double MaxDemCells = 25_000_000.0;
         private const double MaxDemSide = 100_000.0;
@@ -61,23 +83,26 @@ namespace DroneLiDAR
         private const int MinHoleNeighbors = 5;
         private const int MinStableCellsForRmse = 10;
 
-        private const int MinStablePointsForIcp = 300;
-        private const int MaxIcpSubsamplePoints = 25_000;
-        private const int MinIcpInliers = 30;
-        private const float MinIcpOverlap = 0.15f;
-        private const float MaxIcpSearchDistSq = 4.0f;
-        private const float MaxIcpResidualMetres = 0.25f;
-        private const float MaxIcpRotationDegrees = 3.0f;
-        private const float IcpConvergenceEpsilonMetres = 0.0001f;
-
         public static List<Point3D> ClassifyGroundAndObjects(
             List<Point3D> points,
             float gridCellSize = 0.5f,
             float heightThreshold = 0.25f)
         {
+            var options = ClassificationOptions.Default with
+            {
+                GridCellSize = gridCellSize,
+                HeightThreshold = heightThreshold
+            };
+            return ClassifyGroundAndObjects(points, options);
+        }
+
+        public static List<Point3D> ClassifyGroundAndObjects(
+            List<Point3D> points,
+            ClassificationOptions options)
+        {
             if (points == null || points.Count == 0) return new List<Point3D>();
-            if (!float.IsFinite(gridCellSize) || gridCellSize <= 0)
-                throw new ArgumentOutOfRangeException(nameof(gridCellSize));
+            if (!float.IsFinite(options.GridCellSize) || options.GridCellSize <= 0)
+                throw new ArgumentOutOfRangeException(nameof(options), "Шаг сетки должен быть положительным.");
 
             double minX = double.MaxValue, minY = double.MaxValue;
             double maxX = double.MinValue, maxY = double.MinValue;
@@ -91,7 +116,7 @@ namespace DroneLiDAR
                 if (pt.Y > maxY) maxY = pt.Y;
             }
 
-            double effectiveStep = gridCellSize;
+            double effectiveStep = options.GridCellSize;
             double initialCols = Math.Ceiling((maxX - minX) / effectiveStep) + 1;
             double initialRows = Math.Ceiling((maxY - minY) / effectiveStep) + 1;
             if (!double.IsFinite(initialCols) || !double.IsFinite(initialRows)
@@ -145,7 +170,7 @@ namespace DroneLiDAR
                 if (minElevationGrid[i] >= ValidElevationSentinel || maxElevationGrid[i] <= float.MinValue + 100f)
                     continue;
                 float thickness = maxElevationGrid[i] - minElevationGrid[i];
-                elevated[i] = thickness > ElevatedThicknessThreshold;
+                elevated[i] = thickness > options.ElevatedThicknessThreshold;
             }
 
             LabelElevatedComponents(
@@ -157,6 +182,7 @@ namespace DroneLiDAR
                 cols,
                 rows,
                 step,
+                options,
                 cellKind);
 
             var classified = new List<Point3D>(points.Count);
@@ -175,7 +201,7 @@ namespace DroneLiDAR
                     minElevationGrid,
                     smoothedGround,
                     cellKind,
-                    heightThreshold);
+                    options);
 
                 classified.Add(new Point3D(pt.X, pt.Y, pt.Z, pt.R, pt.G, pt.B, cls, pt.ReturnInfo));
             }
@@ -197,7 +223,7 @@ namespace DroneLiDAR
             float[] minElevationGrid,
             float[] smoothedGround,
             byte[] cellKind,
-            float heightThreshold)
+            ClassificationOptions options)
         {
             if (c < 0 || c >= cols || r < 0 || r >= rows)
                 return pt.Classification;
@@ -215,17 +241,17 @@ namespace DroneLiDAR
                 : 0f;
             byte kind = cellKind[idx];
 
-            if (!pt.IsLastReturn && pt.NumberOfReturns > 1 && above > heightThreshold)
+            if (!pt.IsLastReturn && pt.NumberOfReturns > 1 && above > options.HeightThreshold)
                 return Point3D.ClassLowVeg;
 
             if (kind == Point3D.ClassMachinery
-                && above > heightThreshold
-                && (IsMachineryColor(pt) || aboveLocalMinimum > MachineryMinAboveLocalMinimum))
+                && above > options.HeightThreshold
+                && (IsMachineryColor(pt) || aboveLocalMinimum > options.MachineryMinAboveLocalMinimum))
             {
                 return Point3D.ClassMachinery;
             }
 
-            if ((kind == Point3D.ClassHighVeg || kind == Point3D.ClassLowVeg) && above > heightThreshold)
+            if ((kind == Point3D.ClassHighVeg || kind == Point3D.ClassLowVeg) && above > options.HeightThreshold)
                 return kind;
 
             return Point3D.ClassGround;
@@ -288,6 +314,7 @@ namespace DroneLiDAR
             int cols,
             int rows,
             float cellSize,
+            ClassificationOptions options,
             byte[] cellKind)
         {
             int total = cols * rows;
@@ -350,12 +377,12 @@ namespace DroneLiDAR
                     ? componentMachineryColors / (float)componentPoints
                     : 0.0f;
 
-                bool looksLikeMachinery = area >= MachineryMinArea
-                    && area <= MachineryMaxArea
-                    && maxDim <= MachineryMaxDimension
-                    && maxHeight >= MachineryMinHeight
-                    && maxHeight <= MachineryMaxHeight
-                    && machineryColorRatio >= MachineryMinColorRatio;
+                bool looksLikeMachinery = area >= options.MachineryMinArea
+                    && area <= options.MachineryMaxArea
+                    && maxDim <= options.MachineryMaxDimension
+                    && maxHeight >= options.MachineryMinHeight
+                    && maxHeight <= options.MachineryMaxHeight
+                    && machineryColorRatio >= options.MachineryMinColorRatio;
 
                 if (looksLikeMachinery)
                 {
@@ -769,11 +796,24 @@ namespace DroneLiDAR
             int maxIterations = 8,
             float maxAllowedShift = 0.35f)
         {
-            if (source.Count < MinStablePointsForIcp || target.Count < MinStablePointsForIcp)
+            var options = IcpOptions.Default with
+            {
+                MaxIterations = maxIterations,
+                MaxAllowedShift = maxAllowedShift
+            };
+            return AlignCloudsICP(source, target, options);
+        }
+
+        public static (Matrix4x4 Transform, float Error, bool IsReliable) AlignCloudsICP(
+            List<Vector3> source,
+            List<Vector3> target,
+            IcpOptions options)
+        {
+            if (source.Count < options.MinStablePoints || target.Count < options.MinStablePoints)
                 return (Matrix4x4.Identity, float.PositiveInfinity, false);
 
-            List<Vector3> alignedSource = Subsample(source, MaxIcpSubsamplePoints);
-            List<Vector3> targetSample = Subsample(target, MaxIcpSubsamplePoints);
+            List<Vector3> alignedSource = Subsample(source, options.MaxSubsamplePoints);
+            List<Vector3> targetSample = Subsample(target, options.MaxSubsamplePoints);
 
             var kdTree = new KdTreeFlat(targetSample);
             Matrix4x4 globalTransform = Matrix4x4.Identity;
@@ -783,7 +823,7 @@ namespace DroneLiDAR
             int lastInlierCount = 0;
             float lastOverlap = 0;
 
-            for (int iter = 0; iter < maxIterations; iter++)
+            for (int iter = 0; iter < options.MaxIterations; iter++)
             {
                 var pointPairs = new List<(Vector3 Src, Vector3 Tgt, float DistSq)>(currentSource.Count / 4);
                 var distances = new List<float>(currentSource.Count / 4);
@@ -792,7 +832,7 @@ namespace DroneLiDAR
                 {
                     Vector3 sPt = currentSource[i];
                     var (bestPt, bestDistSq) = kdTree.FindNearest(sPt);
-                    if (bestDistSq < MaxIcpSearchDistSq)
+                    if (bestDistSq < options.MaxSearchDistSq)
                     {
                         pointPairs.Add((sPt, bestPt, bestDistSq));
                         distances.Add(bestDistSq);
@@ -801,7 +841,7 @@ namespace DroneLiDAR
 
                 int sampledCount = Math.Max(1, (currentSource.Count + 3) / 4);
                 lastOverlap = pointPairs.Count / (float)sampledCount;
-                if (pointPairs.Count < MinIcpInliers || lastOverlap < MinIcpOverlap)
+                if (pointPairs.Count < options.MinInliers || lastOverlap < options.MinOverlap)
                     return (Matrix4x4.Identity, float.PositiveInfinity, false);
 
                 distances.Sort();
@@ -824,13 +864,13 @@ namespace DroneLiDAR
                     }
                 }
 
-                if (keepCount < MinIcpInliers)
+                if (keepCount < options.MinInliers)
                     return (Matrix4x4.Identity, float.PositiveInfinity, false);
 
                 currentError /= keepCount;
                 lastInlierCount = keepCount;
                 hadSolution = true;
-                if (MathF.Abs(lastError - currentError) < IcpConvergenceEpsilonMetres)
+                if (MathF.Abs(lastError - currentError) < options.ConvergenceEpsilonMetres)
                 {
                     lastError = currentError;
                     break;
@@ -854,12 +894,12 @@ namespace DroneLiDAR
             float trace = globalTransform.M11 + globalTransform.M22 + globalTransform.M33;
             float rotationDegrees = MathF.Acos(Math.Clamp((trace - 1.0f) * 0.5f, -1.0f, 1.0f)) * 180.0f / MathF.PI;
             bool reliable = hadSolution
-                && lastInlierCount >= MinIcpInliers
-                && lastOverlap >= MinIcpOverlap
+                && lastInlierCount >= options.MinInliers
+                && lastOverlap >= options.MinOverlap
                 && float.IsFinite(lastError)
-                && lastError <= MaxIcpResidualMetres
-                && totalShift <= maxAllowedShift
-                && rotationDegrees <= MaxIcpRotationDegrees;
+                && lastError <= options.MaxResidualMetres
+                && totalShift <= options.MaxAllowedShift
+                && rotationDegrees <= options.MaxRotationDegrees;
 
             return reliable
                 ? (globalTransform, lastError, true)

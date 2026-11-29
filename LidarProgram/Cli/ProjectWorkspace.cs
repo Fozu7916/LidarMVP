@@ -33,7 +33,7 @@ namespace DroneLiDAR
             WorkDirectory = Path.GetFullPath(directory);
             ActiveResultsDirectory = null;
             EnsureLayout();
-            LidarPipeline.CurrentProject = ProjectConfig.LoadOrCreate(WorkDirectory);
+            ProjectConfig.LoadOrCreate(WorkDirectory);
         }
 
         public string GetInputDirectory() => GetInputDirectory(WorkDirectory);
@@ -106,7 +106,6 @@ namespace DroneLiDAR
         {
             TryDelete(Path.Combine(WorkDirectory, "project.json"));
             TryDelete(Path.Combine(WorkDirectory, "boundary.json"));
-            LidarPipeline.CurrentProject = new ProjectConfig();
         }
 
         public static void TryDelete(string path)

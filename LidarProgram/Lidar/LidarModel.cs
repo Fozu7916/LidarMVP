@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace DroneLiDAR
 {
-    public class ProjectConfig
+    public sealed class ProjectConfig
     {
         public double OriginX { get; set; } = 0.0;
         public double OriginY { get; set; } = 0.0;
@@ -19,6 +19,20 @@ namespace DroneLiDAR
         public string SensorInfo { get; set; } = "БПЛА с RTK + LiDAR-сенсор";
         public string CoordinateSystemWkt { get; set; } = string.Empty;
         public bool IsSynthetic { get; set; }
+
+        public ProjectConfig Clone() => new ProjectConfig
+        {
+            OriginX = OriginX,
+            OriginY = OriginY,
+            OriginZ = OriginZ,
+            IsInitialized = IsInitialized,
+            CoordinateSystemInfo = CoordinateSystemInfo,
+            MaterialDensity = MaterialDensity,
+            BulkingFactor = BulkingFactor,
+            SensorInfo = SensorInfo,
+            CoordinateSystemWkt = CoordinateSystemWkt,
+            IsSynthetic = IsSynthetic
+        };
 
         public static ProjectConfig LoadOrCreate(string directory)
         {
@@ -48,6 +62,7 @@ namespace DroneLiDAR
         public void Save(string directory)
         {
             Validate();
+            Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, "project.json");
             string temporaryPath = path + ".tmp";
             File.WriteAllText(temporaryPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
@@ -101,6 +116,13 @@ namespace DroneLiDAR
         public byte NumberOfReturns => (byte)((ReturnInfo >> 4) & 0x0F);
         public bool IsLastReturn => NumberOfReturns <= 1 || ReturnNumber >= NumberOfReturns;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsVegetationClass(byte classification) =>
+            classification == ClassLowVeg
+            || classification == ClassMediumVeg
+            || classification == ClassHighVeg;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsExcludedFromDem(byte classification)
         {
             return classification != 0
@@ -109,11 +131,10 @@ namespace DroneLiDAR
                 && classification != ClassMaterial;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsRemovedFromCleanView(byte classification)
         {
-            return classification == ClassLowVeg
-                || classification == ClassMediumVeg
-                || classification == ClassHighVeg
+            return IsVegetationClass(classification)
                 || classification == ClassNoise
                 || classification == ClassHighNoise
                 || classification == ClassOverlap
@@ -125,7 +146,7 @@ namespace DroneLiDAR
             if (classification == ClassMachinery) return 100;
             if (classification == ClassNoise || classification == ClassHighNoise) return 90;
             if (classification == ClassBuilding || classification == ClassBridge) return 80;
-            if (classification == ClassHighVeg || classification == ClassMediumVeg || classification == ClassLowVeg) return 70;
+            if (IsVegetationClass(classification)) return 70;
             if (classification == ClassWater) return 60;
             if (classification == ClassMaterial) return 50;
             if (classification == ClassGround) return 40;
@@ -148,7 +169,14 @@ namespace DroneLiDAR
         public bool IsSynthetic { get; set; }
     }
 
-    public class OctreeNodeMetadata
+    public sealed class ScanLoadResult
+    {
+        public List<Point3D> Points { get; init; } = new List<Point3D>();
+        public LasFileMetadata Metadata { get; init; } = new LasFileMetadata();
+        public ProjectConfig Project { get; init; } = new ProjectConfig();
+    }
+
+    public sealed class OctreeNodeMetadata
     {
         public string Id { get; set; } = string.Empty;
         public string BinFile { get; set; } = string.Empty;
@@ -158,7 +186,7 @@ namespace DroneLiDAR
         public int Level { get; set; }
     }
 
-    public class OctreeMetadata
+    public sealed class OctreeMetadata
     {
         public float[] GlobalMin { get; set; } = new float[3];
         public float[] GlobalMax { get; set; } = new float[3];
