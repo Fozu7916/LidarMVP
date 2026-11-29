@@ -598,49 +598,42 @@ The following must not be claimed without field evidence:
 
 ## 17. Main Function Map
 
-### `Lidar.cs`
+### `Lidar/` (models, LAS/LAZ/PLY reader, voxels, viewer export)
 
 - `ProjectConfig.LoadOrCreate`, `Save`, `Validate` — project parameters, origin, WKT, density, and swell factor.
 - `Point3D` — 16-byte XYZ/RGB/class/return-info point and class-acceptance rules.
-- `LoadScanAuto` — selection of LAS, LAZ, or PLY reader.
-- `FastLoadLasFile`, `FastLoadLazFile`, `FastLoadPlyFile` — input reading and validation.
-- `PrepareProject`, `ReadCoordinateSystemWkt`, `NormalizeWkt` — local coordinate system and CRS validation.
-- `KeepBySpatialHash` — reproducible sampling of large point clouds.
-- `VoxelFilter`, `VoxelizeForPipeline` — aggregation and RAW/CLEAN/Analysis generation.
-- `ExportToBinary` — internal viewer format.
-- `BuildAndExportOctreeLOD`, `SampleForViewer` — overview visualization.
+- `LidarPipeline.LoadScanAuto`, `FastLoadLasFile`, `FastLoadLazFile`, `FastLoadPlyFile` — input reading, validation, CRS/WKT check, local origin, and spatial sampling.
+- `VoxelProcessor.VoxelFilter`, `VoxelizeForPipeline` — voxel sorting/aggregation and independent RAW/CLEAN/Analysis generation.
+- `ViewerExporter.ExportToBinary`, `BuildAndExportOctreeLOD` — compact binary export and overview LOD nodes for the viewer.
 
-### `Math.cs`
+### `Math/` (AOI boundary and terrain/volume math)
 
-- `BoundaryPolygon.TryLoad`, `ParseGeoJsonPolygon`, `CreateInsetFromCloud`, `IsPointInside` — AOI.
-- `ClassifyGroundAndObjects` — ground/vegetation/equipment classification while preserving input classes.
-- `LabelElevatedComponents` — geometric analysis of connected elevated objects.
-- `AlignCloudsICP` — correspondence search, robust inlier selection, and registration validation.
-- `CalculateRigidTransformationSVD` — optimal rigid 6-DoF transformation.
-- `KdTreeFlat` — nearest-neighbor search for ICP.
-- `CalculateVolumeBalance`, `BuildRobustDEM`, `InterpolateSmallHoles` — DEM, coverage, RMS, and volumes.
+- `BoundaryPolygon.TryLoad`, `LoadOrCreate`, `ParseGeoJsonPolygon`, `CreateInsetFromCloud`, `IsPointInside` — AOI loading, validation, fallback boundary, and ray-casting check.
+- `MathApparatus.ClassifyGroundAndObjects`, `LabelElevatedComponents` — ground/vegetation/equipment classification while preserving explicit input classes.
+- `MathApparatus.AlignCloudsICP`, `CalculateRigidTransformationSVD`, `KdTreeFlat` — stable-zone ICP registration, SVD/Kabsch rigid transform, and nearest-neighbor search.
+- `MathApparatus.CalculateVolumeBalance`, `BuildRobustDEM`, `InterpolateSmallHoles` — DEM construction, coverage, stable-zone RMS, and cut/fill/mass calculation.
 
-### `Program.cs`
+### `Cli/` & `Program.cs` (entry point, workspace state, interactive menu)
 
-- `Main` — interactive mode, `--run`, `--selftest`, `--stress`.
-- `ScanWorkDirectory`, `CompareFileNamesNaturally` — epoch discovery and ordering.
-- `RunSingleScanPreviewMenu` — independent visual inspection of a single file.
-- `RunNDPipeline` — orchestration of the complete run.
-- `ComputeSafePointLimit`, `EnsureSufficientDiskSpace` — resource safeguards.
-- `ExtractStableVectors` — stable ground zone outside the AOI.
-- `WriteRunManifest`, `ComputeSha256` — result provenance auditing.
-- `ShowWebVisualizer`, `ResolveStaticFile` — local viewer serving.
-- `GenerateSyntheticLas`, `RunSelfTest`, `RunStressTest` — test scenes and regression testing.
+- `Program.Main` — CLI entry point supporting `--run`, `--selftest`, `--stress`, and interactive mode.
+- `ProjectWorkspace` — project directory layout, natural filename sorting, input scanning, latest run resolution, and project reset.
+- `ConsoleMenu` — interactive console menu (`1–9` and `0` for single-scan RAW/CLEAN preview).
+
+### `Pipeline/` (run orchestration and manifest)
+
+- `PipelineRunner.Run`, `WriteRunManifest`, `ComputeSafePointLimit`, `EnsureSufficientDiskSpace`, `ExtractStableVectors` — staging, resource checks, epoch processing, quality gates, and SHA-256 manifest generation.
+
+### `Viewer/` & `viewer.html` (local HTTP server and 3D viewer)
+
+- `ViewerServer.Show`, `ResolveStaticFile` — local `127.0.0.1` static file server with path traversal protection and security headers.
+- `viewer.html` — loading `meta.json`, switching epochs and RAW/CLEAN slots, overview/full BIN quality modes, AOI/metrics display, and WebGL resource cleanup.
 
 ### `Report.cs`
 
-- `GenerateHtmlReport` — operational report or single-scan inspection protocol.
-- `ExportVolumeGridCsv` — detailed comparison by DEM cell.
+- `ReportGenerator.GenerateHtmlReport` — operational report or single-scan visual check protocol.
+- `ReportGenerator.ExportVolumeGridCsv` — cell-by-cell DEM comparison statement.
 
-### `viewer.html`
+### `Testing/` (synthetic scenes and regression tests)
 
-- reading `meta.json`;
-- epoch and RAW/CLEAN selection;
-- LOD or 100% of points from the selected BIN;
-- AOI and metric display;
-- camera, background, and WebGL memory management.
+- `SyntheticScenes.GenerateEpochs`, `GenerateLas`, `WriteLas14File` — synthetic Quarry, Warehouse, and Crater LAS 1.4 generators.
+- `RegressionTests.RunSelfTest`, `RunStressTest` — automated regression and performance/memory stress checks.
